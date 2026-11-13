@@ -1,0 +1,957 @@
+{
+  "schema_version": "toolrepo-flow/1",
+  "tool": "PrismAlign",
+  "category": "readmapping",
+  "source": {
+    "files": [
+      "build.sh",
+      "run.sh",
+      "src/dp_align.hpp",
+      "src/gz_reader.hpp",
+      "src/illumina_mapper.hpp",
+      "src/index.hpp",
+      "src/long_mapper.hpp",
+      "src/main.cpp",
+      "src/reference.hpp",
+      "src/sam_util.hpp"
+    ]
+  },
+  "author": {
+    "model": "gpt-6-astra",
+    "date": "2026-11-13"
+  },
+  "inputs": [
+    {
+      "id": "reference",
+      "label": "Reference",
+      "format": "FASTA",
+      "read": true
+    },
+    {
+      "id": "manifest",
+      "label": "Read manifest",
+      "format": "TSV; FASTQ paths",
+      "read": true
+    }
+  ],
+  "outputs": [
+    {
+      "id": "sam",
+      "label": "Alignments",
+      "format": "SAM; primary and unmapped"
+    }
+  ],
+  "stages": [
+    {
+      "id": "select_seeds",
+      "title": "Select reference syncmers",
+      "detail": "Read FASTA and manifest; central s-mer hash is unique minimum. k/s: Illumina 15/11, ONT 15/9, HiFi 17/11.",
+      "methods": [
+        "seeding/subsampled_seeds/syncmers"
+      ],
+      "condition": null,
+      "drops": null,
+      "reads": [
+        "reference",
+        "manifest"
+      ],
+      "evidence": [
+        {
+          "file": "run.sh",
+          "lines": [
+            16,
+            16
+          ],
+          "snippet": "exec \"${BIN}\" \"$1\" \"$2\" \"$3\" \"$4\""
+        },
+        {
+          "file": "src/main.cpp",
+          "lines": [
+            551,
+            562
+          ],
+          "snippet": "prism::ManifestInfo manifest = prism::parse_manifest(manifest_path);"
+        },
+        {
+          "file": "src/main.cpp",
+          "lines": [
+            553,
+            554
+          ],
+          "snippet": "ref.load_fasta(ref_path);"
+        },
+        {
+          "file": "src/main.cpp",
+          "lines": [
+            556,
+            565
+          ],
+          "snippet": "k = 15; s = 11;"
+        },
+        {
+          "file": "src/index.hpp",
+          "lines": [
+            62,
+            63
+          ],
+          "snippet": "const int t = (k - s) >> 1;"
+        },
+        {
+          "file": "src/index.hpp",
+          "lines": [
+            95,
+            110
+          ],
+          "snippet": "if (s_ring[(first_s + static_cast<uint32_t>(j)) & 15u] <= mid_h) {"
+        },
+        {
+          "file": "src/index.hpp",
+          "lines": [
+            106,
+            110
+          ],
+          "snippet": "uint64_t canon_k = (fwd_k < rev_k) ? fwd_k : rev_k;"
+        }
+      ]
+    },
+    {
+      "id": "index",
+      "title": "Index seed positions",
+      "detail": "Hash canonical k-mers into buckets; store reference coordinates and strands.",
+      "methods": [
+        "reference_index/seed_hash_table/kmer_position_table"
+      ],
+      "condition": null,
+      "drops": null,
+      "reads": [],
+      "evidence": [
+        {
+          "file": "src/index.hpp",
+          "lines": [
+            213,
+            224
+          ],
+          "snippet": "uint64_t mx = mix38(sd.canon_kmer);"
+        },
+        {
+          "file": "src/index.hpp",
+          "lines": [
+            217,
+            224
+          ],
+          "snippet": "uint32_t val = (sd.qpos << 1) | static_cast<uint32_t>(sd.dir);"
+        },
+        {
+          "file": "src/index.hpp",
+          "lines": [
+            285,
+            293
+          ],
+          "snippet": "tag_ptr[pos] = tg;"
+        },
+        {
+          "file": "src/index.hpp",
+          "lines": [
+            285,
+            293
+          ],
+          "snippet": "val_ptr[pos] = static_cast<uint32_t>(item);"
+        }
+      ]
+    },
+    {
+      "id": "calibrate",
+      "title": "Estimate insert sizes",
+      "detail": "Use ≤3072 pairs; ≥32 spans set median and 1.4826×MAD; else mean/SD 360/100 bp.",
+      "methods": [
+        "paired_end_handling/insert_size_model/insert_size_estimated_from_data"
+      ],
+      "condition": "If Illumina",
+      "drops": null,
+      "reads": [],
+      "evidence": [
+        {
+          "file": "src/main.cpp",
+          "lines": [
+            128,
+            155
+          ],
+          "snippet": "constexpr size_t CALIB_BATCH = 3072;"
+        },
+        {
+          "file": "src/main.cpp",
+          "lines": [
+            199,
+            217
+          ],
+          "snippet": "if (mapper.sample_calib_span(first_batch[i], ws, sp)) {"
+        },
+        {
+          "file": "src/illumina_mapper.hpp",
+          "lines": [
+            586,
+            601
+          ],
+          "snippet": "if (spans.size() >= 32) {"
+        },
+        {
+          "file": "src/illumina_mapper.hpp",
+          "lines": [
+            586,
+            601
+          ],
+          "snippet": "double med = spans[spans.size() / 2];"
+        },
+        {
+          "file": "src/illumina_mapper.hpp",
+          "lines": [
+            586,
+            601
+          ],
+          "snippet": "double sd = std::clamp(1.4826 * mad, 25.0, 350.0);"
+        },
+        {
+          "file": "src/illumina_mapper.hpp",
+          "lines": [
+            21,
+            26
+          ],
+          "snippet": "double mean = 360.0;"
+        },
+        {
+          "file": "src/illumina_mapper.hpp",
+          "lines": [
+            21,
+            26
+          ],
+          "snippet": "double sd = 100.0;"
+        }
+      ]
+    },
+    {
+      "id": "hits",
+      "title": "Collect query seed hits",
+      "detail": "Usual seed copy caps: 2048/300/400 (short/HiFi/ONT); sparse 512 bp long windows add ≤3 at ≤2400.",
+      "methods": [
+        "candidate_selection/seed_frequency_control/high_occurrence_seed_filter",
+        "candidate_selection/seed_frequency_control/repeat_seed_rescue"
+      ],
+      "condition": null,
+      "drops": null,
+      "reads": [],
+      "evidence": [
+        {
+          "file": "src/illumina_mapper.hpp",
+          "lines": [
+            774,
+            778
+          ],
+          "snippet": "idx_.extract_read_syncmers(ws.q1_fwd.data(), l1, ws.seeds1);"
+        },
+        {
+          "file": "src/illumina_mapper.hpp",
+          "lines": [
+            157,
+            170
+          ],
+          "snippet": "if (lk.cnt > max_seed_occ && !hits.empty()) {"
+        },
+        {
+          "file": "src/illumina_mapper.hpp",
+          "lines": [
+            864,
+            870
+          ],
+          "snippet": "expand_lookups_to_clusters(ws.look1, l1, 8192, 2048, ws.hits1, ws.clus1, sk1);"
+        },
+        {
+          "file": "src/long_mapper.hpp",
+          "lines": [
+            74,
+            81
+          ],
+          "snippet": "const uint32_t base_occ_cap = is_hifi_ ? 300u : 400u;"
+        },
+        {
+          "file": "src/long_mapper.hpp",
+          "lines": [
+            74,
+            81
+          ],
+          "snippet": "const uint32_t rescue_occ_cap = 2400u;"
+        },
+        {
+          "file": "src/long_mapper.hpp",
+          "lines": [
+            92,
+            108
+          ],
+          "snippet": "uint32_t cnt = idx_.bucket_range(sd.canon_kmer, beg, end, tag);"
+        },
+        {
+          "file": "src/long_mapper.hpp",
+          "lines": [
+            112,
+            134
+          ],
+          "snippet": "if (win_kept[w] >= 3 || m_cursor == w_end) {"
+        },
+        {
+          "file": "src/long_mapper.hpp",
+          "lines": [
+            120,
+            134
+          ],
+          "snippet": "while (added < 3) {"
+        },
+        {
+          "file": "src/long_mapper.hpp",
+          "lines": [
+            124,
+            134
+          ],
+          "snippet": "take_seed[best_idx] = 1;"
+        }
+      ]
+    },
+    {
+      "id": "short_clusters",
+      "title": "Cluster short-read hits",
+      "detail": "Weight seed coverage; cluster starts within 16 bp steps and 28 bp total.",
+      "methods": [
+        "candidate_selection/anchor_chaining/diagonal_clustering"
+      ],
+      "condition": "If Illumina",
+      "drops": null,
+      "reads": [],
+      "evidence": [
+        {
+          "file": "src/illumina_mapper.hpp",
+          "lines": [
+            196,
+            208
+          ],
+          "snippet": "(hits[j].est_gpos - hits[j - 1].est_gpos) <= DIAG_TOL &&"
+        },
+        {
+          "file": "src/illumina_mapper.hpp",
+          "lines": [
+            203,
+            208
+          ],
+          "snippet": "(hits[j].est_gpos - hits[i].est_gpos) <= 28) {"
+        },
+        {
+          "file": "src/illumina_mapper.hpp",
+          "lines": [
+            216,
+            226
+          ],
+          "snippet": "cov += static_cast<uint32_t>(add) * hits[u].weight;"
+        }
+      ]
+    },
+    {
+      "id": "long_chains",
+      "title": "Chain long-read anchors",
+      "detail": "Colinear dynamic programming: ≤72 predecessors; keep ≤12 chains and stitch gaps.",
+      "methods": [
+        "candidate_selection/anchor_chaining/colinear_chaining_dp"
+      ],
+      "condition": "If long",
+      "drops": null,
+      "reads": [],
+      "evidence": [
+        {
+          "file": "src/long_mapper.hpp",
+          "lines": [
+            218,
+            265
+          ],
+          "snippet": "constexpr int MAX_BACK = 72;"
+        },
+        {
+          "file": "src/long_mapper.hpp",
+          "lines": [
+            246,
+            269
+          ],
+          "snippet": "int32_t cand = ws.ch_dp[j] + bonus - gap_pen;"
+        },
+        {
+          "file": "src/long_mapper.hpp",
+          "lines": [
+            280,
+            315
+          ],
+          "snippet": "if (chains_out.size() >= 12) break;"
+        },
+        {
+          "file": "src/long_mapper.hpp",
+          "lines": [
+            320,
+            347
+          ],
+          "snippet": "if (dq_g > 18000 || dr_g > 25000 || std::abs(dr_g - dq_g) > 16000) continue;"
+        }
+      ]
+    },
+    {
+      "id": "link_mates",
+      "title": "Link compatible mate clusters",
+      "detail": "Pair opposite strands within relaxed insert bounds; add partner seed coverage +400 to candidate support.",
+      "methods": [
+        "paired_end_handling/pair_scoring/joint_candidate_intersection"
+      ],
+      "condition": "If Illumina",
+      "drops": null,
+      "reads": [],
+      "evidence": [
+        {
+          "file": "src/illumina_mapper.hpp",
+          "lines": [
+            864,
+            872
+          ],
+          "snippet": "find_concordant_clusters(ws.clus1, l1, ws.clus2, l2, ws.conc_pairs);"
+        },
+        {
+          "file": "src/illumina_mapper.hpp",
+          "lines": [
+            261,
+            264
+          ],
+          "snippet": "const int64_t lo_span = std::max<int64_t>(30, ins_.min_ins - 80);"
+        },
+        {
+          "file": "src/illumina_mapper.hpp",
+          "lines": [
+            261,
+            264
+          ],
+          "snippet": "const int64_t hi_span = ins_.max_ins + 120;"
+        },
+        {
+          "file": "src/illumina_mapper.hpp",
+          "lines": [
+            271,
+            289
+          ],
+          "snippet": "c1[i].pair_bonus = std::max(c1[i].pair_bonus, c2[u].coverage + 400u);"
+        }
+      ]
+    },
+    {
+      "id": "screen",
+      "title": "Screen candidate placements",
+      "detail": "Short: rank by mate support and edit-scan. Long: top + ≤2 chains at ≥82 % score and ≥25 % query overlap.",
+      "methods": [
+        "candidate_selection/candidate_screening/prioritised_extension_order",
+        "candidate_selection/candidate_screening/relative_score_cutoff"
+      ],
+      "condition": null,
+      "drops": null,
+      "reads": [],
+      "evidence": [
+        {
+          "file": "src/illumina_mapper.hpp",
+          "lines": [
+            408,
+            411
+          ],
+          "snippet": "return (a.coverage + a.pair_bonus) > (b.coverage + b.pair_bonus);"
+        },
+        {
+          "file": "src/illumina_mapper.hpp",
+          "lines": [
+            331,
+            345
+          ],
+          "snippet": "return myers_scan_pattern(ref_, w0, w1, pat, dp, refined_pos_out, sec_ed);"
+        },
+        {
+          "file": "src/illumina_mapper.hpp",
+          "lines": [
+            888,
+            900
+          ],
+          "snippet": "const size_t screen_lim = std::min<size_t>(ws.conc_pairs.size(), 384);"
+        },
+        {
+          "file": "src/illumina_mapper.hpp",
+          "lines": [
+            894,
+            899
+          ],
+          "snippet": "if (zero_jed_ties >= 8u) {"
+        },
+        {
+          "file": "src/illumina_mapper.hpp",
+          "lines": [
+            1053,
+            1057
+          ],
+          "snippet": "ws.q1_rc.data(), ws.q1_qual_rc.c_str(), ws.pat1_rc, l1, 96, 20, ws, ws.aln1, uncov1, ties1);"
+        },
+        {
+          "file": "src/long_mapper.hpp",
+          "lines": [
+            598,
+            608
+          ],
+          "snippet": "for (size_t cidx = 1; cidx < std::min<size_t>(3, chains.size()); ++cidx) {"
+        },
+        {
+          "file": "src/long_mapper.hpp",
+          "lines": [
+            600,
+            604
+          ],
+          "snippet": "if (chains[cidx].score * 100 < chains[0].score * 82) break;"
+        },
+        {
+          "file": "src/long_mapper.hpp",
+          "lines": [
+            600,
+            604
+          ],
+          "snippet": "if (ov_q * 4u < q_span1) continue;"
+        }
+      ]
+    },
+    {
+      "id": "short_align",
+      "title": "Align short candidates",
+      "detail": "Try ungapped; else quality-scored affine DP with gap cost 60+10×length.",
+      "methods": [
+        "base_level_alignment/gap_cost_model/affine_gap",
+        "base_level_alignment/substitution_scoring/quality_aware_mismatch_penalty",
+        "base_level_alignment/dp_strategy/ungapped_extension",
+        "base_level_alignment/dp_strategy/window_alignment"
+      ],
+      "condition": "If short",
+      "drops": null,
+      "reads": [],
+      "evidence": [
+        {
+          "file": "src/illumina_mapper.hpp",
+          "lines": [
+            360,
+            373
+          ],
+          "snippet": "ok = try_fast_ungapped("
+        },
+        {
+          "file": "src/illumina_mapper.hpp",
+          "lines": [
+            369,
+            373
+          ],
+          "snippet": "ok = banded_align_short(ref_, refined_pos, qseq, qqual, qlen, is_rev, band, dp, out);"
+        },
+        {
+          "file": "src/dp_align.hpp",
+          "lines": [
+            36,
+            43
+          ],
+          "snippet": "mm_pen[q] = static_cast<int16_t>(std::clamp(pen, 8, 40));"
+        },
+        {
+          "file": "src/dp_align.hpp",
+          "lines": [
+            401,
+            405
+          ],
+          "snippet": "constexpr int32_t GAP_OPEN = 60;"
+        },
+        {
+          "file": "src/dp_align.hpp",
+          "lines": [
+            401,
+            405
+          ],
+          "snippet": "constexpr int32_t GAP_EXT = 10;"
+        },
+        {
+          "file": "src/dp_align.hpp",
+          "lines": [
+            490,
+            499
+          ],
+          "snippet": "int32_t open_e = H_prev[b + 1] - (GAP_OPEN + GAP_EXT);"
+        }
+      ]
+    },
+    {
+      "id": "long_align",
+      "title": "Align long chains",
+      "detail": "Fill gaps and bridge large indels; extend ends with X-drop 350; mismatch −30.",
+      "methods": [
+        "base_level_alignment/substitution_scoring/fixed_mismatch_penalty",
+        "base_level_alignment/dp_strategy/gap_filling_between_anchors",
+        "base_level_alignment/dp_strategy/seed_extension"
+      ],
+      "condition": "If long",
+      "drops": null,
+      "reads": [],
+      "evidence": [
+        {
+          "file": "src/long_mapper.hpp",
+          "lines": [
+            388,
+            403
+          ],
+          "snippet": "int32_t l_sc = banded_xdrop_end("
+        },
+        {
+          "file": "src/long_mapper.hpp",
+          "lines": [
+            442,
+            449
+          ],
+          "snippet": "total_score += banded_global_gap(qseq + cur_q, dq, rbase + cur_r, dr, ws.dp, ws.full_ops);"
+        },
+        {
+          "file": "src/long_mapper.hpp",
+          "lines": [
+            454,
+            469
+          ],
+          "snippet": "int32_t r_sc = banded_xdrop_end("
+        },
+        {
+          "file": "src/dp_align.hpp",
+          "lines": [
+            687,
+            736
+          ],
+          "snippet": "if (std::max(dq, dr) > 2400u || abs_diff > 300) {"
+        },
+        {
+          "file": "src/dp_align.hpp",
+          "lines": [
+            726,
+            735
+          ],
+          "snippet": "s -= 40 + 50 * (31 - __builtin_clz((dr - dq) + 1u));"
+        },
+        {
+          "file": "src/dp_align.hpp",
+          "lines": [
+            911,
+            920
+          ],
+          "snippet": "constexpr int32_t MM_PEN = 30;"
+        },
+        {
+          "file": "src/dp_align.hpp",
+          "lines": [
+            911,
+            920
+          ],
+          "snippet": "constexpr int32_t XDROP = 350;"
+        },
+        {
+          "file": "src/dp_align.hpp",
+          "lines": [
+            1017,
+            1019
+          ],
+          "snippet": "if (row_max < best_score - XDROP) break;"
+        },
+        {
+          "file": "src/long_mapper.hpp",
+          "lines": [
+            606,
+            615
+          ],
+          "snippet": "best_aln = std::move(alt_aln);"
+        }
+      ]
+    },
+    {
+      "id": "mate_rescue",
+      "title": "Rescue mates in windows",
+      "detail": "Scan opposite-strand insert windows by bit-parallel edit distance, then align the mate.",
+      "methods": [
+        "paired_end_handling/mate_recovery/windowed_mate_rescue"
+      ],
+      "condition": "If a mate maps",
+      "drops": null,
+      "reads": [],
+      "evidence": [
+        {
+          "file": "src/illumina_mapper.hpp",
+          "lines": [
+            503,
+            528
+          ],
+          "snippet": "bool want_rev = !anchor.is_rev;"
+        },
+        {
+          "file": "src/illumina_mapper.hpp",
+          "lines": [
+            518,
+            528
+          ],
+          "snippet": "uint32_t best_ed = myers_scan_pattern("
+        },
+        {
+          "file": "src/illumina_mapper.hpp",
+          "lines": [
+            530,
+            537
+          ],
+          "snippet": "if (!materialize_alignment(est_gpos, want_rev, best_ed,"
+        },
+        {
+          "file": "src/illumina_mapper.hpp",
+          "lines": [
+            799,
+            819
+          ],
+          "snippet": "if (try_mate_rescue(ws.aln1[i], ws.q2_fwd.data(), pr.qual2.c_str(), ws.pat2_fwd,"
+        },
+        {
+          "file": "src/illumina_mapper.hpp",
+          "lines": [
+            1060,
+            1068
+          ],
+          "snippet": "if (try_mate_rescue(ws.aln1[i], ws.q2_fwd.data(), pr.qual2.c_str(), ws.pat2_fwd,"
+        }
+      ]
+    },
+    {
+      "id": "variant_rescue",
+      "title": "Retry single-base seeds",
+      "detail": "Mutate one base at a time in six query windows per mate; collect hits and realign.",
+      "methods": [],
+      "condition": "If both mates remain weak",
+      "drops": null,
+      "reads": [],
+      "evidence": [
+        {
+          "file": "src/illumina_mapper.hpp",
+          "lines": [
+            1083,
+            1097
+          ],
+          "snippet": "if (weak1 && weak2) {"
+        },
+        {
+          "file": "src/illumina_mapper.hpp",
+          "lines": [
+            1083,
+            1097
+          ],
+          "snippet": "idx_.extract_1snp_rescue_syncmers(ws.q1_fwd.data(), l1, 6, ws.rescue_seeds);"
+        },
+        {
+          "file": "src/index.hpp",
+          "lines": [
+            155,
+            173
+          ],
+          "snippet": "uint64_t nbr = fwd_k ^ (x << shift);"
+        },
+        {
+          "file": "src/illumina_mapper.hpp",
+          "lines": [
+            1087,
+            1091
+          ],
+          "snippet": "align_clusters(ws.rescue_clus, ws.q1_fwd.data(), pr.qual1.c_str(), ws.pat1_fwd,"
+        }
+      ]
+    },
+    {
+      "id": "choose_pair",
+      "title": "Choose paired placements",
+      "detail": "Sum mate scores minus a quadratic insert penalty ≤120; compare with independent score sum −320.",
+      "methods": [
+        "paired_end_handling/pair_scoring/additive_pair_score"
+      ],
+      "condition": "If Illumina",
+      "drops": null,
+      "reads": [],
+      "evidence": [
+        {
+          "file": "src/illumina_mapper.hpp",
+          "lines": [
+            655,
+            658
+          ],
+          "snippet": "int32_t pen = static_cast<int32_t>(std::lround(4.0 * z * z));"
+        },
+        {
+          "file": "src/illumina_mapper.hpp",
+          "lines": [
+            655,
+            658
+          ],
+          "snippet": "return std::min<int32_t>(pen, 120);"
+        },
+        {
+          "file": "src/illumina_mapper.hpp",
+          "lines": [
+            1137,
+            1155
+          ],
+          "snippet": "int32_t pscore = ws.aln1[i].score + ws.aln2[j].score - insert_size_penalty(flen);"
+        },
+        {
+          "file": "src/illumina_mapper.hpp",
+          "lines": [
+            1122,
+            1124
+          ],
+          "snippet": "constexpr int32_t DISCORDANT_PEN = 320;"
+        },
+        {
+          "file": "src/illumina_mapper.hpp",
+          "lines": [
+            1150,
+            1155
+          ],
+          "snippet": "disc_score = ws.aln1[0].score + ws.aln2[0].score - DISCORDANT_PEN;"
+        },
+        {
+          "file": "src/illumina_mapper.hpp",
+          "lines": [
+            1150,
+            1155
+          ],
+          "snippet": "bool use_proper_pair = (best_pc_idx >= 0 && best_pair_score >= disc_score);"
+        }
+      ]
+    },
+    {
+      "id": "mapq",
+      "title": "Assign MAPQ and write SAM",
+      "detail": "Short: candidate posterior; long: chain/alignment score ratios. MAPQ 0–60; emit mapped and unmapped SAM.",
+      "methods": [
+        "mapping_quality/probabilistic_model/candidate_posterior",
+        "mapping_quality/score_margin/best_vs_second_best_score"
+      ],
+      "condition": null,
+      "drops": null,
+      "reads": [],
+      "evidence": [
+        {
+          "file": "src/illumina_mapper.hpp",
+          "lines": [
+            676,
+            687
+          ],
+          "snippet": "single_comp_sum += std::pow(10.0, -static_cast<double>(std::max<int32_t>(-40, diff)) / TAU);"
+        },
+        {
+          "file": "src/illumina_mapper.hpp",
+          "lines": [
+            729,
+            754
+          ],
+          "snippet": "double p_correct = 1.0 / (1.0 + comp_sum + bg_err);"
+        },
+        {
+          "file": "src/illumina_mapper.hpp",
+          "lines": [
+            753,
+            755
+          ],
+          "snippet": "mapq = std::clamp(std::min(mapq, id_cap), 0, 60);"
+        },
+        {
+          "file": "src/long_mapper.hpp",
+          "lines": [
+            521,
+            526
+          ],
+          "snippet": "f_sub = 0.25 * f_sub + 0.75 * aln_ratio;"
+        },
+        {
+          "file": "src/long_mapper.hpp",
+          "lines": [
+            550,
+            560
+          ],
+          "snippet": "return static_cast<uint8_t>(std::clamp(mapq, 0, 60));"
+        },
+        {
+          "file": "src/illumina_mapper.hpp",
+          "lines": [
+            1198,
+            1212
+          ],
+          "snippet": "emit_paired_sam_line(pr.name1, pr.seq1, pr.qual1, ws.s1_rc, ws.q1_qual_rc,"
+        },
+        {
+          "file": "src/long_mapper.hpp",
+          "lines": [
+            630,
+            654
+          ],
+          "snippet": "append_uint(sam_out, mapq);"
+        },
+        {
+          "file": "src/long_mapper.hpp",
+          "lines": [
+            657,
+            663
+          ],
+          "snippet": "sam_out.append(\"\\t4\\t*\\t0\\t0\\t*\\t*\\t0\\t0\\t\");"
+        }
+      ]
+    }
+  ],
+  "rows": [
+    [
+      "select_seeds"
+    ],
+    [
+      "index"
+    ],
+    [
+      "calibrate"
+    ],
+    [
+      "hits"
+    ],
+    [
+      "short_clusters",
+      "long_chains"
+    ],
+    [
+      "link_mates"
+    ],
+    [
+      "screen"
+    ],
+    [
+      "short_align",
+      "long_align"
+    ],
+    [
+      "mate_rescue"
+    ],
+    [
+      "variant_rescue"
+    ],
+    [
+      "choose_pair"
+    ],
+    [
+      "mapq"
+    ]
+  ],
+  "loops": [
+    {
+      "first_row": 3,
+      "last_row": 11,
+      "label": "For each read or read pair"
+    }
+  ],
+  "bypass": []
+}

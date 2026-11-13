@@ -1,0 +1,28 @@
+{
+  "flow_has_accent_key": false,
+  "flow_stage_count": 14,
+  "flow_stage_titles": [
+    "Select reference syncmers",
+    "Index seed positions",
+    "Estimate insert sizes",
+    "Collect query seed hits",
+    "Cluster short-read hits",
+    "Chain long-read anchors",
+    "Link compatible mate clusters",
+    "Screen candidate placements",
+    "Align short candidates",
+    "Align long chains",
+    "Rescue mates in windows",
+    "Retry single-base seeds",
+    "Choose paired placements",
+    "Assign MAPQ and write SAM"
+  ],
+  "tool": "PrismAlign",
+  "category": "readmapping",
+  "ontology_task": "readmapping",
+  "feed_date": "2026-11-13",
+  "ontology_row_count": 48,
+  "tool_method_count": 21,
+  "ontology_outside_count": 0,
+  "ontology_alt": "PrismAlign ranks 5 of 22 in readmapping (Combined 85.3, SOTA baseline 82.5). It uses 21 ontology methods; 0 are outside the reference library."
+}
